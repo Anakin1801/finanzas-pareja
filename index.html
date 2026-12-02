@@ -215,6 +215,21 @@ label.btn { display: inline-flex; align-items: center; justify-content: center; 
 #toast .btn { margin-left: 8px; min-height: 30px; }
 .botones-cab { display: flex; gap: 2px; }
 
+/* Comparación con el mes anterior y alertas de presupuesto */
+.comparacion { display: flex; gap: 12px; align-items: center; }
+.comparacion > i { font-size: 26px; color: var(--texto-2); }
+.comparacion.sube > i { color: var(--peligro); }
+.comparacion.baja > i { color: var(--exito); }
+.alertas { padding: 4px 12px; }
+.alerta-item { display: flex; align-items: center; gap: 10px; width: 100%; padding: 10px 0; text-align: left; background: none; border: 0; border-bottom: 1px solid var(--borde); }
+.alerta-item:last-child { border-bottom: 0; }
+.alerta-item > i { font-size: 22px; color: var(--aviso); }
+.alerta-item.excedido > i, .alerta-item.excedido .pct { color: var(--peligro); }
+.alerta-item.aviso .pct { color: var(--aviso); }
+.alerta-item .txt { flex: 1; display: grid; }
+.barra i.sin { width: 0 !important; }
+.chips.frecuentes button { font-size: 13px; }
+
 </style>
 </head>
 <body>
@@ -501,8 +516,108 @@ var Logica = (function () {
       .sort(function (a, b) { return b.valor - a.valor; }).slice(0, n);
   }
 
+  // ---------- Presupuesto, frecuentes, comparación y gastos hormiga ----------
+
+  var AVISO_PRESUPUESTO = 0.8;
+  var UMBRAL_HORMIGA = 20000;
+  var DIAS_FRECUENTES = 90;
+
+  function diaDe(fecha) { return parseInt(String(fecha).slice(8, 10), 10); }
+
+  function diasDelMes(mes) { return new Date(parseInt(mes.slice(0, 4), 10), parseInt(mes.slice(5, 7), 10), 0).getDate(); }
+
+  /** Días que le quedan al mes después de hoy; null si `mes` no es el mes en curso. */
+  function diasRestantesMes(mes, hoy) { return mesDe(hoy) === mes ? diasDelMes(mes) - diaDe(hoy) : null; }
+
+  /** 'sin' (no hay presupuesto), 'normal', 'aviso' (desde el 80 %) o 'excedido' (se pasó). */
+  function nivelPresupuesto(gastado, presupuesto) {
+    if (!presupuesto) return 'sin';
+    var x = gastado / presupuesto;
+    return x > 1 ? 'excedido' : x >= AVISO_PRESUPUESTO ? 'aviso' : 'normal';
+  }
+
+  /** Categorías que van en 80 % o más de su presupuesto, de la más apretada a la menos. */
+  function alertasPresupuesto(movs, mes, persona, presupuestos) {
+    return gastosPorCategoria(movs, mes, persona).map(function (c) {
+      var p = presupuestos[c.categoria] || 0;
+      var nivel = nivelPresupuesto(c.valor, p);
+      if (nivel !== 'aviso' && nivel !== 'excedido') return null;
+      return { categoria: c.categoria, gastado: c.valor, presupuesto: p, porcentaje: c.valor / p, restante: p - c.valor, nivel: nivel };
+    }).filter(Boolean).sort(function (a, b) { return b.porcentaje - a.porcentaje; });
+  }
+
+  function restarDias(fecha, n) {
+    var d = new Date(parseInt(fecha.slice(0, 4), 10), parseInt(fecha.slice(5, 7), 10) - 1, diaDe(fecha) - n);
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  /** Gastos que `persona` repite (misma categoría, descripción, valor y forma de pago) en los últimos 90 días. */
+  function frecuentes(movs, persona, hoy, n) {
+    var desde = restarDias(hoy, DIAS_FRECUENTES), grupos = {};
+    movs.forEach(function (m) {
+      if (m.tipo !== 'Gasto' || m.quien !== persona || m.fecha < desde || m.fecha > hoy) return;
+      var clave = [m.categoria, String(m.descripcion || '').trim().toLowerCase(), m.valor, m.formaPago].join('|');
+      var gr = grupos[clave] || (grupos[clave] = { veces: 0, ultimo: null });
+      gr.veces++;
+      if (!gr.ultimo || m.fecha > gr.ultimo.fecha) gr.ultimo = m;
+    });
+    return Object.keys(grupos).map(function (k) { return grupos[k]; })
+      .filter(function (gr) { return gr.veces >= 2; })
+      .sort(function (a, b) { return b.veces - a.veces || (a.ultimo.fecha < b.ultimo.fecha ? 1 : -1); })
+      .slice(0, n).map(function (gr) {
+        var m = gr.ultimo;
+        return { categoria: m.categoria, concepto: m.concepto || '', descripcion: String(m.descripcion || '').trim(),
+          valor: m.valor, formaPago: m.formaPago, veces: gr.veces };
+      });
+  }
+
+  /**
+   * Gasto del mes contra el mes anterior. Si `mes` es el mes en curso, compara hasta el mismo día
+   * (al 2 de diciembre, contra lo gastado hasta el 2 de noviembre) para que sea justo.
+   */
+  function comparacionMes(movs, mes, persona, hoy) {
+    var anteriorMes = sumarMeses(mes, -1);
+    var hastaDia = mesDe(hoy) === mes ? diaDe(hoy) : null;
+    function gastos(m) {
+      return delMes(movs, m).filter(function (x) { return x.tipo === 'Gasto' && (hastaDia === null || diaDe(x.fecha) <= hastaDia); });
+    }
+    var act = gastos(mes), ant = gastos(anteriorMes);
+    var actual = Math.round(sumar(act, function (m) { return parteDe(m, persona); }));
+    var anterior = Math.round(sumar(ant, function (m) { return parteDe(m, persona); }));
+    var porCat = {};
+    agrupar(act, 'categoria', persona).forEach(function (x) { porCat[x.k] = { actual: x.valor, anterior: 0 }; });
+    agrupar(ant, 'categoria', persona).forEach(function (x) { (porCat[x.k] = porCat[x.k] || { actual: 0, anterior: 0 }).anterior = x.valor; });
+    var categorias = Object.keys(porCat).map(function (k) {
+      return { categoria: k, actual: porCat[k].actual, anterior: porCat[k].anterior, diferencia: porCat[k].actual - porCat[k].anterior };
+    }).filter(function (c) { return c.diferencia !== 0; })
+      .sort(function (a, b) { return Math.abs(b.diferencia) - Math.abs(a.diferencia); });
+    return { mesAnterior: anteriorMes, hastaDia: hastaDia, actual: actual, anterior: anterior, diferencia: actual - anterior,
+      porcentaje: anterior ? (actual - anterior) / anterior : null, categorias: categorias };
+  }
+
+  /** Gastos pequeños (hasta `umbral`) que no son gastos fijos: los que se van sin que uno los note. */
+  function gastosHormiga(movs, mes, persona, umbral) {
+    umbral = umbral || UMBRAL_HORMIGA;
+    var gastos = delMes(movs, mes).filter(function (m) { return m.tipo === 'Gasto'; });
+    var totalGastos = sumar(gastos, function (m) { return parteDe(m, persona); });
+    var pequenos = gastos.filter(function (m) { var v = parteDe(m, persona); return v > 0 && v <= umbral && !m.concepto; });
+    var porCat = {};
+    pequenos.forEach(function (m) {
+      var c = porCat[m.categoria] || (porCat[m.categoria] = { categoria: m.categoria, valor: 0, cantidad: 0 });
+      c.valor += parteDe(m, persona); c.cantidad++;
+    });
+    var total = Math.round(sumar(pequenos, function (m) { return parteDe(m, persona); }));
+    return {
+      umbral: umbral, cantidad: pequenos.length, total: total, porcentajeDelGasto: totalGastos ? total / totalGastos : 0,
+      porCategoria: Object.keys(porCat).map(function (k) { porCat[k].valor = Math.round(porCat[k].valor); return porCat[k]; })
+        .sort(function (a, b) { return b.valor - a.valor; })
+    };
+  }
+
   return {
-    PAREJA: PAREJA,
+    PAREJA: PAREJA, TOPE_MESES: TOPE_MESES, UMBRAL_HORMIGA: UMBRAL_HORMIGA,
+    nivelPresupuesto: nivelPresupuesto, diasRestantesMes: diasRestantesMes, alertasPresupuesto: alertasPresupuesto,
+    frecuentes: frecuentes, comparacionMes: comparacionMes, gastosHormiga: gastosHormiga,
     tasaMensual: tasaMensual, mesesRestantes: mesesRestantes, saldosDeuda: saldosDeuda,
     resumenDeudas: resumenDeudas, simularAbono: simularAbono, avanceMeta: avanceMeta, mesesEntre: mesesEntre,
     serieMensual: serieMensual, gastosPorFormaPago: gastosPorFormaPago, topGastos: topGastos, movimientosDeCategoria: movimientosDeCategoria,
@@ -1145,16 +1260,19 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
       '<div class="metrica ancha ' + (r.quedo < 0 ? 'mala' : 'buena') + '"><small>Quedó</small><b>' + $$(r.quedo) + '</b>' +
       '<small>Entró − gastado' + (r.comprasTarjeta ? ' en efectivo' : '') + ' − a deudas − ahorrado</small></div></div>';
 
+    h += tarjetaComparacion(L.comparacionMes(movs(), mes, v, hoy()));
+
     var cats = L.gastosPorCategoria(movs(), mes, v);
     var pres = L.presupuestoPorCategoria(d.categorias, d.fijos, d.personas, v);
+    h += tarjetaAlertas(L.alertasPresupuesto(movs(), mes, v, pres), L.diasRestantesMes(mes, hoy()));
     h += '<h2>En qué se fue</h2>';
     if (!cats.length) {
       h += '<div class="tarjeta vacio">Sin registros este mes</div>';
     } else {
       h += '<div class="tarjeta">' + cats.map(function (c) {
         var p = pres[c.categoria] || 0;
-        var x = p ? c.valor / p : 1;
-        var clase = !p || x > 1 ? 'excedido' : x >= 0.9 ? 'aviso' : '';
+        var x = p ? c.valor / p : 0;
+        var clase = L.nivelPresupuesto(c.valor, p);
         var abierta = estado.catAbierta === c.categoria;
         var html = '<div class="cat"><button class="cat-btn" data-a="cat" data-c="' + esc(c.categoria) + '" aria-expanded="' + abierta + '">' +
           '<div class="fila"><span>' + esc(c.categoria) + ' <i class="ti ti-chevron-' + (abierta ? 'up' : 'down') + ' flecha" aria-hidden="true"></i></span><b>' + $$(c.valor) + '</b></div>' +
@@ -1181,10 +1299,40 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
     if (!lista.length) h += '<div class="tarjeta vacio">Sin registros este mes</div>';
     else {
       var mostrar = estado.verTodos ? lista : lista.slice(0, 10);
-      h += '<div class="lista">' + mostrar.map(itemMovimiento).join('') + '</div>';
+      h += '<div class="lista">' + mostrar.map(function (m) { return itemMovimiento(m); }).join('') + '</div>';
       if (lista.length > 10) h += '<div class="acciones"><button class="btn chico" data-a="verTodos">' + (estado.verTodos ? 'Ver menos' : 'Ver los ' + lista.length) + '</button></div>';
     }
     return h;
+  }
+
+  /** "Gastaste 12 % más que en noviembre, sobre todo en Restaurantes". */
+  function tarjetaComparacion(c) {
+    if (!c.anterior) return '';
+    var nombreAnt = MESES[parseInt(c.mesAnterior.slice(5, 7), 10) - 1];
+    var pctTxt = Math.abs(Math.round(c.porcentaje * 100));
+    var texto = c.diferencia === 0 ? 'Vas gastando lo mismo que en ' + nombreAnt
+      : (c.hastaDia ? 'Vas gastando ' : 'Gastaste ') + pctTxt + ' % ' + (c.diferencia > 0 ? 'más' : 'menos') + ' que en ' + nombreAnt;
+    var principal = c.categorias.filter(function (x) { return c.diferencia === 0 || (x.diferencia > 0) === (c.diferencia > 0); })[0];
+    var detalle = [];
+    if (c.hastaDia) detalle.push('comparado hasta el ' + c.hastaDia + ' de ' + nombreAnt);
+    if (principal && c.diferencia !== 0) detalle.push('sobre todo en ' + principal.categoria + ' (' + (principal.diferencia > 0 ? '+' : '−') + $$(Math.abs(principal.diferencia)) + ')');
+    return '<div class="tarjeta comparacion ' + (c.diferencia > 0 ? 'sube' : c.diferencia < 0 ? 'baja' : '') + '">' +
+      '<i class="ti ' + (c.diferencia > 0 ? 'ti-trending-up' : c.diferencia < 0 ? 'ti-trending-down' : 'ti-equal') + '" aria-hidden="true"></i>' +
+      '<div><b>' + esc(texto) + '</b>' + (detalle.length ? '<div class="sub">' + esc(detalle.join(' · ')) + '</div>' : '') + '</div></div>';
+  }
+
+  /** Categorías que van en 80 % o más del presupuesto. Tocar una abre sus movimientos. */
+  function tarjetaAlertas(alertas, diasRestantes) {
+    if (!alertas.length) return '';
+    return '<h2>Ojo con el presupuesto</h2><div class="tarjeta alertas">' + alertas.map(function (a) {
+      var exc = a.nivel === 'excedido';
+      var sub = exc ? 'Te pasaste ' + $$(-a.restante) : 'Te quedan ' + $$(a.restante);
+      if (diasRestantes !== null) sub += ' · ' + (diasRestantes === 0 ? 'último día del mes' : diasRestantes === 1 ? 'falta 1 día' : 'faltan ' + diasRestantes + ' días');
+      return '<button class="alerta-item ' + a.nivel + '" data-a="cat" data-c="' + esc(a.categoria) + '">' +
+        '<i class="ti ' + (exc ? 'ti-alert-octagon' : 'ti-alert-triangle') + '" aria-hidden="true"></i>' +
+        '<span class="txt"><b>' + esc(a.categoria) + '</b><span class="sub">' + esc(sub) + '</span></span>' +
+        '<b class="pct">' + pct(a.porcentaje) + '</b></button>';
+    }).join('') + '</div>';
   }
 
   // ---------- Pantalla: Pagos del mes ----------
@@ -1227,7 +1375,7 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
         var alerta = x.cuotaNoCubre && x.saldo > 0;
         return '<div class="tarjeta' + (alerta ? ' alerta' : '') + '"><div class="fila"><b>' + esc(x.nombre) + '</b><b>' + $$(x.saldo) + '</b></div>' +
           '<div class="sub">Compras ' + $$(x.compras) + ' · Pagado ' + $$(x.pagos) + ' · Intereses ' + $$(x.intereses) + (x.interesEstimado ? ' (estimado)' : '') + '</div>' +
-          '<div class="sub">' + (alerta ? 'La cuota no cubre los intereses: la deuda sube cada mes' : x.saldo <= 0 ? 'Pagada' : 'Libre en ' + mesCorto(x.fechaFin) + ' (' + x.meses + ' meses)') + '</div>' +
+          '<div class="sub">' + (alerta ? 'La cuota no cubre los intereses: la deuda sube cada mes' : x.saldo <= 0 ? 'Pagada' : textoLibre(x)) + '</div>' +
           '<div class="acciones"><button class="btn chico" data-a="ajustarSaldo" data-n="' + esc(x.nombre) + '">Ajustar saldo</button></div></div>';
       }).join('');
     }
@@ -1237,9 +1385,9 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
         var avance = deuda.saldoInicial ? Math.max(0, 1 - x.saldo / deuda.saldoInicial) : 1;
         return '<div class="tarjeta"><div class="fila"><b>' + esc(x.nombre) + '</b><b>' + $$(x.saldo) + '</b></div>' +
           '<div class="barra"><i class="verde" style="width:' + Math.round(avance * 100) + '%"></i></div>' +
-          '<div class="sub">' + (x.saldo <= 0 ? 'Pagada' : x.cuotaNoCubre ? 'La cuota no cubre los intereses' : 'Libre en ' + mesCorto(x.fechaFin) + ' (' + x.meses + ' meses) · ' + pct(avance) + ' pagado') + '</div>' +
-          (x.saldo > 0 ? '<div class="campo"><label>Si abonan extra cada mes</label><div class="dos"><input class="txt" inputmode="numeric" placeholder="$ 200.000" data-sim="' + esc(x.nombre) + '">' +
-            '<span class="sub" id="sim-' + esc(x.nombre).replace(/\s/g, '_') + '" style="align-self:center">Escribe un valor</span></div></div>' : '') +
+          '<div class="sub">' + (x.saldo <= 0 ? 'Pagada' : x.cuotaNoCubre ? 'La cuota no cubre los intereses' : textoLibre(x) + ' · ' + pct(avance) + ' pagado') + '</div>' +
+          (x.saldo > 0 ? '<div class="campo"><label>Si abonan extra cada mes</label><div class="dos"><input class="txt" inputmode="numeric" placeholder="$ 200.000" data-sim="' + d.deudas.indexOf(deuda) + '">' +
+            '<span class="sub" id="sim-' + d.deudas.indexOf(deuda) + '" style="align-self:center">Escribe un valor</span></div></div>' : '') +
           '<div class="acciones"><button class="btn chico" data-a="ajustarSaldo" data-n="' + esc(x.nombre) + '">Ajustar saldo</button></div></div>';
       }).join('');
     }
@@ -1260,17 +1408,23 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
     return h;
   }
 
+  /** "Libre en mar 2027 (4 meses)"; con el tope de cálculo, "más de 50 años". */
+  function textoLibre(x) {
+    return x.meses >= L.TOPE_MESES ? 'Con esta cuota tardaría más de 50 años' : 'Libre en ' + mesCorto(x.fechaFin) + ' (' + x.meses + ' meses)';
+  }
+
   function simular(input) {
-    var nombre = input.getAttribute('data-sim');
-    var salida = $('sim-' + nombre.replace(/\s/g, '_'));
+    var i = +input.getAttribute('data-sim');
+    var salida = $('sim-' + i);
     var extra = L.parsearValor(input.value);
     if (extra !== null && extra > 0) input.value = L.formatoPesos(extra).replace('$ ', '');
     if (!extra || extra <= 0) { salida.textContent = 'Escribe un valor'; return; }
     var d = estado.datos;
-    var deuda = d.deudas.filter(function (x) { return x.nombre === nombre; })[0];
+    var deuda = d.deudas[i];
+    if (!deuda || !salida) return;
     var r = L.resumenDeudas([deuda], movs(), d.formasPago, estado.mes, L.PAREJA)[0];
     var s = L.simularAbono(r, deuda, extra);
-    salida.textContent = s.meses === null ? 'Aún no cubre intereses' :
+    salida.textContent = s.meses === null ? 'Aún no cubre intereses' : s.meses >= L.TOPE_MESES ? 'Más de 50 años' :
       'Libre en ' + mesCorto(s.fechaFin) + (r.meses !== null ? ' (' + (r.meses - s.meses) + ' meses antes)' : '');
   }
 
@@ -1312,9 +1466,20 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
       return '<div class="fila" style="padding:4px 0"><span>' + esc(f.formaPago) + '</span><b>' + $$(f.valor) + '</b></div>';
     }).join('') + '</div>' : '<div class="tarjeta vacio">Sin gastos este mes</div>';
 
+    var hg = L.gastosHormiga(movs(), mes, v);
+    h += '<h2>Gastos hormiga</h2>';
+    if (!hg.cantidad) h += '<div class="tarjeta vacio">Sin gastos pequeños este mes</div>';
+    else {
+      h += '<div class="tarjeta"><b>' + hg.cantidad + (hg.cantidad === 1 ? ' gasto' : ' gastos') + ' de hasta ' + $$(hg.umbral) + ' suman ' + $$(hg.total) + '</b>' +
+        '<div class="sub" style="margin-bottom:8px">Son el ' + pct(hg.porcentajeDelGasto) + ' de lo gastado. No cuenta los gastos fijos.</div>' +
+        hg.porCategoria.slice(0, 4).map(function (c) {
+          return '<div class="fila" style="padding:4px 0"><span>' + esc(c.categoria) + ' <span class="sub">(' + c.cantidad + ')</span></span><b>' + $$(c.valor) + '</b></div>';
+        }).join('') + '</div>';
+    }
+
     var top = L.topGastos(movs(), mes, v, 5);
     h += '<h2>Gastos más grandes</h2>';
-    h += top.length ? '<div class="lista">' + top.map(itemMovimiento).join('') + '</div>' : '<div class="tarjeta vacio">Sin gastos este mes</div>';
+    h += top.length ? '<div class="lista">' + top.map(function (m) { return itemMovimiento(m); }).join('') + '</div>' : '<div class="tarjeta vacio">Sin gastos este mes</div>';
     return h;
   }
 
@@ -1435,6 +1600,15 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
     }
     if (r.tipo === 'Ajuste viaje') {
       h += '<p class="sub">' + esc(r.quien) + ' le paga a ' + esc(r.concepto) + ' su parte de los viajes.</p>';
+    }
+    if (r.tipo === 'Gasto' && !r.id) {
+      var frec = L.frecuentes(movs(), r.quien, hoy(), 6);
+      if (frec.length) {
+        h += '<div class="campo"><span class="etq">Frecuentes de ' + esc(corto(r.quien)) + '</span><div class="chips frecuentes">' + frec.map(function (f, i) {
+          return '<button data-a="frecuente" data-i="' + i + '"><i class="ti ti-repeat" aria-hidden="true"></i> ' +
+            esc(f.descripcion || f.categoria) + ' · ' + $$(f.valor) + '</button>';
+        }).join('') + '</div></div>';
+      }
     }
     h += '<div class="campo"><input class="valor-grande" id="valor" inputmode="numeric" autocomplete="off" placeholder="$ 0" aria-label="Valor" value="' + esc(r.valorTexto) + '">' + err('valor') + '</div>';
 
@@ -1561,8 +1735,13 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
     vista: function (el) { estado.vista = el.getAttribute('data-v'); estado.catAbierta = null; render(); },
     cat: function (el) {
       var c = el.getAttribute('data-c');
-      estado.catAbierta = estado.catAbierta === c ? null : c;
+      var desdeAlerta = el.classList.contains('alerta-item');
+      estado.catAbierta = desdeAlerta || estado.catAbierta !== c ? c : null;
       render();
+      if (desdeAlerta) {
+        var destino = document.querySelector('.cat-btn[data-c="' + (window.CSS && CSS.escape ? CSS.escape(c) : c) + '"]');
+        if (destino) destino.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
     },
     soy: function (el) {
       estado.persona = estado.vista = el.getAttribute('data-v');
@@ -1605,6 +1784,14 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
     tipo: function (el) { leerCamposHoja(); var r = estado.reg; r.tipo = el.getAttribute('data-v'); r.concepto = ''; r.errores = {}; if (r.tipo !== 'Gasto') r.categoria = ''; if (r.tipo !== 'Gasto' && /^TC /.test(r.formaPago)) r.formaPago = 'Sin especificar'; renderHoja(); },
     categoria: function (el) { leerCamposHoja(); estado.reg.categoria = el.getAttribute('data-v'); estado.reg.concepto = ''; delete estado.reg.errores.categoria; renderHoja(); },
     concepto: function (el) { leerCamposHoja(); var v = el.getAttribute('data-v'); estado.reg.concepto = estado.reg.concepto === v && estado.reg.tipo === 'Gasto' ? '' : v; delete estado.reg.errores.concepto; renderHoja(); },
+    frecuente: function (el) {
+      leerCamposHoja();
+      var r = estado.reg, f = L.frecuentes(movs(), r.quien, hoy(), 6)[+el.getAttribute('data-i')];
+      if (!f) return;
+      r.categoria = f.categoria; r.concepto = f.concepto; r.descripcion = f.descripcion; r.formaPago = f.formaPago;
+      r.valorTexto = L.formatoPesos(f.valor).replace('$ ', ''); r.errores = {};
+      renderHoja(); toast('Listo: revisa y toca Guardar');
+    },
     forma: function (el) { leerCamposHoja(); estado.reg.formaPago = el.getAttribute('data-v'); renderHoja(); },
     quien: function (el) {
       leerCamposHoja(); var r = estado.reg; r.quien = el.getAttribute('data-v');
@@ -1623,6 +1810,14 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
     borrarFila: function (el) { var t = el.getAttribute('data-t'); estado.borrador[t].splice(+el.getAttribute('data-i'), 1); render(); },
     guardarTabla: function (el) {
       var t = el.getAttribute('data-t'), filas = estado.borrador[t].filter(function (f) { return String(f[TABLAS[t].campos[0][0]]).trim() !== ''; });
+      var corregidas = [];
+      if (t === 'Deudas') filas.forEach(function (f) {
+        // 28 en vez de 0,28: se entiende como 28 %.
+        if (Number(f.tasaEA) > 1) { f.tasaEA = Math.round(Number(f.tasaEA) * 100) / 10000; corregidas.push(f.nombre); }
+      });
+      if (corregidas.length && !confirm('La tasa de ' + corregidas.join(', ') + ' se guardará como ' +
+        corregidas.map(function (n) { return pct(filas.filter(function (f) { return f.nombre === n; })[0].tasaEA); }).join(', ') +
+        ' E.A. (escribiste el porcentaje). ¿Continuar?')) return;
       el.disabled = true;
       llamar('guardarTabla', t, filas).then(function () {
         estado.datos[TABLAS[t].clave] = clonar(filas); estado.borrador[t] = clonar(filas); render(); toast('Cambios guardados');

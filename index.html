@@ -212,7 +212,6 @@ details.seccion[open] summary::after { transform: rotate(-90deg); }
 .form-login .campo { margin: 0; }
 label.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
 .btn.primario.chico { width: auto; }
-#toast .btn { margin-left: 8px; min-height: 30px; }
 .botones-cab { display: flex; gap: 2px; }
 
 /* Comparación con el mes anterior y alertas de presupuesto */
@@ -235,6 +234,17 @@ label.btn { display: inline-flex; align-items: center; justify-content: center; 
 .dos-meses { padding: 4px 0 10px 12px; border-bottom: 1px solid var(--borde); }
 .grupo-mes { padding: 8px 4px 4px 0; font-size: 13px; color: var(--texto-2); }
 .sin-gastos { padding: 2px 0 6px; }
+
+/* Aviso de versión nueva (solo aparece si hay un formulario abierto; si no, la app se actualiza sola) */
+#actualizacion { position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top) + 10px); z-index: 30;
+  display: flex; align-items: center; gap: 10px; padding: 10px 10px 10px 14px; border-radius: 14px;
+  background: var(--acento); color: var(--sobre-acento); font-weight: 600; box-shadow: 0 6px 20px rgba(0,0,0,.25);
+  animation: aviso-entra .25s ease-out; }
+#actualizacion i { font-size: 20px; }
+#actualizacion span { flex: 1; }
+#actualizacion button { min-height: 38px; padding: 0 16px; border: 0; border-radius: 10px; font-weight: 700;
+  background: var(--sobre-acento); color: var(--acento); }
+@keyframes aviso-entra { from { opacity: 0; transform: translateY(-12px); } to { opacity: 1; transform: none; } }
 
 </style>
 </head>
@@ -1921,20 +1931,57 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
 
 </script>
 <script>
-// Instalación como app (PWA): registra el service worker y avisa cuando hay una versión nueva.
+// Instalación como app (PWA): registra el service worker y aplica las versiones nuevas.
+// Cuando llega una versión nueva, la app se recarga sola, salvo que haya un formulario abierto
+// (para no perder lo que se está escribiendo): en ese caso muestra un aviso con el botón "Actualizar".
 (function () {
   if (window.Backend && window.Backend.tipo === 'local') return; // en desarrollo no hay service worker
-  if (!('serviceWorker' in navigator) || location.protocol !== 'https:') return;
-  var habia = !!navigator.serviceWorker.controller;
+  var seguro = location.protocol === 'https:' || location.hostname === 'localhost';
+  if (!('serviceWorker' in navigator) || !seguro) return;
+
+  var habia = !!navigator.serviceWorker.controller; // la primera instalación no es una "versión nueva"
+  var pendiente = false, recargando = false;
+
+  function formularioAbierto() {
+    var hoja = document.getElementById('hoja');
+    return !!(hoja && hoja.children.length);
+  }
+
+  function recargar() {
+    if (recargando) return;
+    recargando = true;
+    location.reload();
+  }
+
+  function mostrarAviso() {
+    if (document.getElementById('actualizacion')) return;
+    var aviso = document.createElement('div');
+    aviso.id = 'actualizacion';
+    aviso.setAttribute('role', 'alert');
+    aviso.innerHTML = '<i class="ti ti-refresh" aria-hidden="true"></i><span>Hay una versión nueva de la app</span>' +
+      '<button type="button">Actualizar</button>';
+    aviso.querySelector('button').addEventListener('click', recargar);
+    document.body.appendChild(aviso);
+  }
+
+  function aplicar() {
+    if (formularioAbierto()) { pendiente = true; mostrarAviso(); } else recargar();
+  }
+
   navigator.serviceWorker.addEventListener('controllerchange', function () {
     if (!habia) { habia = true; return; }
-    var t = document.getElementById('toast');
-    t.innerHTML = 'Hay una versión nueva. <button class="btn chico" onclick="location.reload()">Actualizar</button>';
-    t.className = 'ver';
+    aplicar();
   });
+
+  // Si quedó pendiente por un formulario abierto, se aplica apenas se cierre.
+  new MutationObserver(function () { if (pendiente && !formularioAbierto()) recargar(); })
+    .observe(document.getElementById('hoja'), { childList: true });
+
   navigator.serviceWorker.register('sw.js').then(function (reg) {
-    // Al volver a abrir la app, buscar actualizaciones.
-    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') reg.update(); });
+    function buscar() { reg.update().catch(function () { /* sin conexión */ }); }
+    // Buscar versión nueva al volver a la app y cada 30 minutos mientras está abierta.
+    document.addEventListener('visibilitychange', function () { if (document.visibilityState === 'visible') buscar(); });
+    setInterval(function () { if (document.visibilityState === 'visible') buscar(); }, 30 * 60 * 1000);
   });
 })();
 

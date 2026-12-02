@@ -1,6 +1,6 @@
 // Service worker: permite instalar la app y abrirla sin internet.
 // scripts/publicar.ps1 cambia VERSION en cada publicación para que los celulares se actualicen.
-const VERSION = 'finanzas-20261202-113217';
+const VERSION = 'finanzas-20261202-115450';
 const BASE = ['./', './index.html', './manifest.webmanifest', './icons/icon-192.png', './icons/icon-512.png',
   './icons/icon-maskable-512.png', './icons/apple-touch-icon.png'];
 

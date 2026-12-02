@@ -230,6 +230,12 @@ label.btn { display: inline-flex; align-items: center; justify-content: center; 
 .barra i.sin { width: 0 !important; }
 .chips.frecuentes button { font-size: 13px; }
 
+/* Análisis: gastos de una categoría en los dos meses */
+.cat-analisis { width: 100%; text-align: left; }
+.dos-meses { padding: 4px 0 10px 12px; border-bottom: 1px solid var(--borde); }
+.grupo-mes { padding: 8px 4px 4px 0; font-size: 13px; color: var(--texto-2); }
+.sin-gastos { padding: 2px 0 6px; }
+
 </style>
 </head>
 <body>
@@ -1447,18 +1453,34 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
     h += '<div class="metricas" style="margin-top:8px"><div class="metrica"><small>Ahorro del mes</small><b>' + pct(r.tasaAhorro) + '</b></div>' +
       '<div class="metrica' + (r.endeudamiento > 0.4 ? ' mala' : '') + '"><small>Cuotas / ingresos</small><b>' + pct(r.endeudamiento) + '</b></div></div>';
 
-    var actual = L.gastosPorCategoria(movs(), mes, v), antes = L.gastosPorCategoria(movs(), L.sumarMeses(mes, -1), v);
+    var mesAnt = L.sumarMeses(mes, -1);
+    var actual = L.gastosPorCategoria(movs(), mes, v), antes = L.gastosPorCategoria(movs(), mesAnt, v);
     var mapaAntes = {}; antes.forEach(function (c) { mapaAntes[c.categoria] = c.valor; });
-    var nombres = actual.map(function (c) { return c.categoria; });
-    antes.forEach(function (c) { if (nombres.indexOf(c.categoria) < 0) nombres.push(c.categoria); });
-    h += '<h2>Por categoría vs. ' + MESES[parseInt(L.sumarMeses(mes, -1).slice(5, 7), 10) - 1] + '</h2>';
-    if (!nombres.length) h += '<div class="tarjeta vacio">Sin gastos en estos meses</div>';
-    else h += '<div class="lista">' + nombres.map(function (n) {
-      var a = (actual.filter(function (c) { return c.categoria === n; })[0] || { valor: 0 }).valor, b = mapaAntes[n] || 0, dif = a - b;
-      var c = categoria(n);
-      return '<div class="item"><span class="ic"><i class="ti ' + esc(c ? c.icono : 'ti-receipt') + '"></i></span><span class="txt"><div>' + esc(n) + '</div><div class="sub">antes ' + $$(b) + '</div></span>' +
-        '<span style="text-align:right"><span class="val">' + $$(a) + '</span><div class="sub ' + (dif > 0 ? 'sube' : dif < 0 ? 'baja' : '') + '">' + (dif > 0 ? '↑ ' : dif < 0 ? '↓ ' : '') + $$(Math.abs(dif)) + '</div></span></div>';
-    }).join('') + '</div>';
+    // Primero las categorías con gastos este mes; las que están en cero van agrupadas al final.
+    var conGasto = actual.map(function (c) { return c.categoria; });
+    var enCero = antes.map(function (c) { return c.categoria; }).filter(function (n) { return conGasto.indexOf(n) < 0; });
+    h += '<h2>Por categoría vs. ' + MESES[parseInt(mesAnt.slice(5, 7), 10) - 1] + '</h2>';
+    if (!conGasto.length && !enCero.length) h += '<div class="tarjeta vacio">Sin gastos en estos meses</div>';
+    else {
+      var filaCat = function (n) {
+        var a = (actual.filter(function (c) { return c.categoria === n; })[0] || { valor: 0 }).valor, b = mapaAntes[n] || 0, dif = a - b;
+        var c = categoria(n), abierta = estado.catAnalisis === n;
+        var html = '<button class="item cat-analisis" data-a="catAnalisis" data-c="' + esc(n) + '" aria-expanded="' + abierta + '">' +
+          '<span class="ic"><i class="ti ' + esc(c ? c.icono : 'ti-receipt') + '"></i></span>' +
+          '<span class="txt"><div>' + esc(n) + ' <i class="ti ti-chevron-' + (abierta ? 'up' : 'down') + ' flecha" aria-hidden="true"></i></div><div class="sub">antes ' + $$(b) + '</div></span>' +
+          '<span style="text-align:right"><span class="val">' + $$(a) + '</span><div class="sub ' + (dif > 0 ? 'sube' : dif < 0 ? 'baja' : '') + '">' + (dif > 0 ? '↑ ' : dif < 0 ? '↓ ' : '') + $$(Math.abs(dif)) + '</div></span></button>';
+        if (abierta) html += detalleDosMeses(n, mes, mesAnt, a, b);
+        return html;
+      };
+      if (conGasto.length) h += '<div class="lista">' + conGasto.map(filaCat).join('') + '</div>';
+      else h += '<div class="tarjeta vacio">Sin gastos en ' + MESES[parseInt(mes.slice(5, 7), 10) - 1] + '</div>';
+      if (enCero.length) {
+        var abiertoCero = estado.verCeros || enCero.indexOf(estado.catAnalisis) >= 0;
+        h += '<div class="acciones"><button class="btn chico" data-a="verCeros">' + (abiertoCero ? 'Ocultar' : 'Ver') + ' ' + enCero.length +
+          (enCero.length === 1 ? ' categoría' : ' categorías') + ' sin gastos en ' + MESES[parseInt(mes.slice(5, 7), 10) - 1] + '</button></div>';
+        if (abiertoCero) h += '<div class="lista" style="margin-top:8px">' + enCero.map(filaCat).join('') + '</div>';
+      }
+    }
 
     var fp = L.gastosPorFormaPago(movs(), mes, v);
     h += '<h2>Con qué se pagó</h2>';
@@ -1481,6 +1503,17 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
     h += '<h2>Gastos más grandes</h2>';
     h += top.length ? '<div class="lista">' + top.map(function (m) { return itemMovimiento(m); }).join('') + '</div>' : '<div class="tarjeta vacio">Sin gastos este mes</div>';
     return h;
+  }
+
+  /** Gastos de una categoría en el mes y en el anterior, cada grupo con su total. */
+  function detalleDosMeses(cat, mes, mesAnt, totalMes, totalAnt) {
+    var v = estado.vista;
+    function grupo(m, total) {
+      var lista = L.movimientosDeCategoria(movs(), m, v, cat);
+      return '<div class="fila grupo-mes"><span>' + esc(nombreMes(m)) + '</span><b>' + $$(total) + '</b></div>' +
+        (lista.length ? lista.map(function (x) { return itemMovimiento(x, L.parteDe(x, v)); }).join('') : '<div class="sub sin-gastos">Sin gastos</div>');
+    }
+    return '<div class="detalle-cat dos-meses">' + grupo(mes, totalMes) + grupo(mesAnt, totalAnt) + '</div>';
   }
 
   // ---------- Pantalla: Ajustes ----------
@@ -1731,8 +1764,14 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
       Excel.exportar(estado.datos, 'finanzas-pareja-' + hoy() + '.xlsx').then(function () { el.disabled = false; toast('Excel descargado'); })
         .catch(function (e) { el.disabled = false; toast(mensajeError(e), true); });
     },
-    mes: function (el) { estado.mes = L.sumarMeses(estado.mes, +el.getAttribute('data-n')); estado.verTodos = false; estado.catAbierta = null; render(); },
-    vista: function (el) { estado.vista = el.getAttribute('data-v'); estado.catAbierta = null; render(); },
+    mes: function (el) { estado.mes = L.sumarMeses(estado.mes, +el.getAttribute('data-n')); estado.verTodos = false; estado.catAbierta = null; estado.catAnalisis = null; estado.verCeros = false; render(); },
+    vista: function (el) { estado.vista = el.getAttribute('data-v'); estado.catAbierta = null; estado.catAnalisis = null; render(); },
+    catAnalisis: function (el) { var c = el.getAttribute('data-c'); estado.catAnalisis = estado.catAnalisis === c ? null : c; render(); },
+    verCeros: function () {
+      estado.verCeros = !estado.verCeros;
+      if (!estado.verCeros) estado.catAnalisis = null;
+      render();
+    },
     cat: function (el) {
       var c = el.getAttribute('data-c');
       var desdeAlerta = el.classList.contains('alerta-item');

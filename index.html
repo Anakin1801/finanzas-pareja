@@ -11,6 +11,49 @@
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" href="icons/icon-192.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<script>
+// Modo diurno / nocturno. Corre en el <head> para que la app no parpadee al abrir.
+// Preferencia guardada en este celular: 'auto' (sigue al celular), 'claro' u 'oscuro'.
+var Tema = (function () {
+  'use strict';
+  var CLAVE = 'finanzas-tema';
+  var COLOR_BARRA = { claro: '#F6F5F1', oscuro: '#161614' };
+  var medio = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+
+  function preferencia() {
+    var p = null;
+    try { p = localStorage.getItem(CLAVE); } catch (e) { /* sin almacenamiento */ }
+    return p === 'claro' || p === 'oscuro' ? p : 'auto';
+  }
+
+  function actual() {
+    var p = preferencia();
+    if (p !== 'auto') return p;
+    return medio && medio.matches ? 'oscuro' : 'claro';
+  }
+
+  function aplicar() {
+    var t = actual();
+    document.documentElement.setAttribute('data-tema', t);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', COLOR_BARRA[t]);
+  }
+
+  function elegir(p) {
+    try { if (p === 'auto') localStorage.removeItem(CLAVE); else localStorage.setItem(CLAVE, p); } catch (e) { /* sin almacenamiento */ }
+    aplicar();
+  }
+
+  if (medio) {
+    var cambio = function () { if (preferencia() === 'auto') aplicar(); };
+    if (medio.addEventListener) medio.addEventListener('change', cambio); else if (medio.addListener) medio.addListener(cambio);
+  }
+  aplicar();
+
+  return { preferencia: preferencia, actual: actual, elegir: elegir };
+})();
+
+</script>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@tabler/icons-webfont@3.31.0/dist/tabler-icons.min.css">
 <style>
 :root {
@@ -20,16 +63,18 @@
   --peligro: #A32D2D; --peligro-fondo: #FCEBEB; --exito: #3B6D11; --exito-fondo: #EAF3DE;
   --aviso: #854F0B; --aviso-fondo: #FAEEDA; --barra: #7F77DD;
   --radio: 10px; --nav: 64px;
-  color-scheme: light dark;
+  --sobre-acento: #fff;
+  color-scheme: light;
 }
-@media (prefers-color-scheme: dark) {
-  :root {
-    --fondo: #161614; --superficie: #222220; --suave: #2C2C2A; --borde: rgba(255,255,255,.10); --borde-fuerte: rgba(255,255,255,.25);
-    --texto: #F1EFE8; --texto-2: #B4B2A9; --texto-3: #888780;
-    --acento: #AFA9EC; --acento-fondo: #3C3489; --acento-texto: #EEEDFE;
-    --peligro: #F09595; --peligro-fondo: #501313; --exito: #97C459; --exito-fondo: #173404;
-    --aviso: #FAC775; --aviso-fondo: #412402; --barra: #7F77DD;
-  }
+/* Modo nocturno: tema.js pone data-tema="oscuro" (elegido en Ajustes o según el celular). */
+:root[data-tema=oscuro] {
+  --fondo: #161614; --superficie: #222220; --suave: #2C2C2A; --borde: rgba(255,255,255,.10); --borde-fuerte: rgba(255,255,255,.25);
+  --texto: #F1EFE8; --texto-2: #B4B2A9; --texto-3: #888780;
+  --acento: #AFA9EC; --acento-fondo: #3C3489; --acento-texto: #EEEDFE;
+  --peligro: #F09595; --peligro-fondo: #501313; --exito: #97C459; --exito-fondo: #173404;
+  --aviso: #FAC775; --aviso-fondo: #412402; --barra: #7F77DD;
+  --sobre-acento: #26215C;
+  color-scheme: dark;
 }
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--fondo); color: var(--texto); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-tap-highlight-color: transparent; }
@@ -102,12 +147,10 @@ h2 { font-size: 15px; font-weight: 600; margin: 22px 0 8px; color: var(--texto-2
 .nav button { display: flex; flex-direction: column; align-items: center; font-size: 11px; color: var(--texto-3); min-width: 56px; min-height: 48px; justify-content: center; }
 .nav button i { font-size: 23px; }
 .nav button.activo { color: var(--acento); }
-.nav .mas { width: 54px; height: 54px; border-radius: 50%; background: var(--acento); color: #fff; font-size: 28px; margin-top: -20px; box-shadow: 0 4px 12px rgba(83,74,183,.35); }
-@media (prefers-color-scheme: dark) { .nav .mas { color: #26215C; } }
+.nav .mas { width: 54px; height: 54px; border-radius: 50%; background: var(--acento); color: var(--sobre-acento); font-size: 28px; margin-top: -20px; box-shadow: 0 4px 12px rgba(83,74,183,.35); }
 
 .btn { min-height: 46px; padding: 0 16px; border-radius: var(--radio); border: 1px solid var(--borde-fuerte); background: var(--superficie); font-weight: 500; }
-.btn.primario { background: var(--acento); color: #fff; border-color: transparent; width: 100%; font-weight: 600; }
-@media (prefers-color-scheme: dark) { .btn.primario { color: #26215C; } }
+.btn.primario { background: var(--acento); color: var(--sobre-acento); border-color: transparent; width: 100%; font-weight: 600; }
 .btn.peligro { color: var(--peligro); border-color: var(--peligro); }
 .btn.chico { min-height: 36px; padding: 0 12px; font-size: 14px; }
 .btn:disabled { opacity: .6; }
@@ -170,6 +213,7 @@ details.seccion[open] summary::after { transform: rotate(-90deg); }
 label.btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; }
 .btn.primario.chico { width: auto; }
 #toast .btn { margin-left: 8px; min-height: 30px; }
+.botones-cab { display: flex; gap: 2px; }
 
 </style>
 </head>
@@ -1016,7 +1060,9 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
       '<div class="mes"><button class="icono-btn" data-a="mes" data-n="-1" aria-label="Mes anterior"><i class="ti ti-chevron-left"></i></button>' +
       '<span>' + nombreMes(estado.mes) + '</span>' +
       '<button class="icono-btn" data-a="mes" data-n="1" aria-label="Mes siguiente"><i class="ti ti-chevron-right"></i></button></div>' +
-      (conAjustes ? '<button class="icono-btn" data-a="ir" data-p="ajustes" aria-label="Ajustes"><i class="ti ti-settings"></i></button>' : '') +
+      (conAjustes ? '<span class="botones-cab"><button class="icono-btn" data-a="alternarTema" aria-label="' + (Tema.actual() === 'oscuro' ? 'Cambiar a modo diurno' : 'Cambiar a modo nocturno') + '">' +
+        '<i class="ti ' + (Tema.actual() === 'oscuro' ? 'ti-sun' : 'ti-moon') + '"></i></button>' +
+        '<button class="icono-btn" data-a="ir" data-p="ajustes" aria-label="Ajustes"><i class="ti ti-settings"></i></button></span>' : '') +
       '</div>';
   }
 
@@ -1303,6 +1349,12 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
       '<div class="acciones"><button class="btn chico" data-a="cambiarPersona">Cambiar</button>' +
       (window.Backend.salir ? '<button class="btn chico" data-a="salir">Cerrar sesión</button>' : '') +
       (window.reiniciarMock ? '<button class="btn chico peligro" data-a="reiniciarMock">Reiniciar datos de prueba</button>' : '') + '</div></div>';
+    var tema = Tema.preferencia();
+    h += '<div class="tarjeta"><b>Apariencia</b><div class="segmento" style="margin:10px 0 0">' +
+      [['auto', 'ti-device-mobile', 'Automático'], ['claro', 'ti-sun', 'Diurno'], ['oscuro', 'ti-moon', 'Nocturno']].map(function (o) {
+        return '<button data-a="tema" data-v="' + o[0] + '" class="' + (tema === o[0] ? 'activo' : '') + '"><i class="ti ' + o[1] + '" aria-hidden="true"></i> ' + o[2] + '</button>';
+      }).join('') + '</div>' +
+      (tema === 'auto' ? '<p class="sub" style="margin:8px 0 0">Sigue el modo claro u oscuro de tu celular.</p>' : '') + '</div>';
     h += '<div class="tarjeta"><b>Respaldo</b><p class="sub" style="margin:4px 0 10px">Descarga todo en Excel (mismas pestañas del Sheets). ' +
       'Importar reemplaza todos los datos de la app por los del archivo.</p>' +
       '<div class="acciones"><button class="btn chico primario" data-a="exportar"><i class="ti ti-file-download" aria-hidden="true"></i> Exportar a Excel</button>' +
@@ -1486,6 +1538,8 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Excel; }
   var ACCIONES = {
     recargar: function () { location.reload(); },
     ir: function (el) { estado.pantalla = el.getAttribute('data-p'); estado.verTodos = false; estado.pendiente = false; if (estado.pantalla === 'ajustes') estado.borrador = {}; render(); window.scrollTo(0, 0); },
+    tema: function (el) { Tema.elegir(el.getAttribute('data-v')); render(); },
+    alternarTema: function () { Tema.elegir(Tema.actual() === 'oscuro' ? 'claro' : 'oscuro'); render(); },
     olvide: function () {
       var correo = ($('login-correo') || {}).value || '';
       estado.login = { correo: correo };

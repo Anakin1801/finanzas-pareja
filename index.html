@@ -601,8 +601,8 @@ if (typeof module !== 'undefined' && module.exports) { module.exports = Datos; }
 // Configuración del proyecto de Firebase (Consola de Firebase › Configuración del proyecto ›
 // Tus apps › App web › "Configuración del SDK"). Estos valores NO son secretos: identifican el
 // proyecto. Lo que protege los datos son las reglas de Firestore (ver DESPLIEGUE.md).
-// Your web app's Firebase configuration
-const firebaseConfig = {
+// Pega los valores DENTRO de este bloque; no cambies la línea `window.FIREBASE_CONFIG = {`.
+window.FIREBASE_CONFIG = {
   apiKey: "AIzaSyC_76XBidz8wx9vIgft9hmNn3x1loGPaMU",
   authDomain: "finanzas-en-pareja-dcc69.firebaseapp.com",
   projectId: "finanzas-en-pareja-dcc69",
